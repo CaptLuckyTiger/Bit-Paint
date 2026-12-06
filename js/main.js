@@ -16,6 +16,7 @@ const textEditor = $("#text-editor");
 const textInput = textEditor.querySelector("textarea");
 const textGrip = textEditor.querySelector(".text-editor-grip");
 const textResize = textEditor.querySelector(".text-editor-resize");
+const textRotate = textEditor.querySelector(".text-editor-rotate");
 const textActions = textEditor.querySelector(".text-editor-actions");
 const saveDialog = $("#save-dialog");
 const saveForm = $("#save-form");
@@ -43,6 +44,7 @@ const canvasResizeHandles = [
 ];
 const history = new History(canvas);
 let previewTimer = null;
+let pendingDirtyRect = null;
 const collaboration = new Collaboration({
   onState: applyRemoteState,
   onPatch: applyRemotePatch,
@@ -146,15 +148,27 @@ function applyRemotePatch(patch) {
   image.onload = () => {
     canvas.context.drawImage(image, patch.x, patch.y);
     canvas.notify();
-    collaboration.noteRemoteApplied(canvas.element);
+    collaboration.noteRemoteApplied(canvas.element, patch);
   };
   image.src = patch.image;
 }
-function publishPreview() {
+function publishPreview(dirtyRect = null) {
+  if (dirtyRect) {
+    pendingDirtyRect = pendingDirtyRect
+      ? {
+          x: Math.min(pendingDirtyRect.x, dirtyRect.x),
+          y: Math.min(pendingDirtyRect.y, dirtyRect.y),
+          width: Math.max(pendingDirtyRect.x + pendingDirtyRect.width, dirtyRect.x + dirtyRect.width) - Math.min(pendingDirtyRect.x, dirtyRect.x),
+          height: Math.max(pendingDirtyRect.y + pendingDirtyRect.height, dirtyRect.y + dirtyRect.height) - Math.min(pendingDirtyRect.y, dirtyRect.y)
+        }
+      : { ...dirtyRect };
+  }
   if (!collaboration.isConnected() || previewTimer) return;
   previewTimer = setTimeout(() => {
     previewTimer = null;
-    if (collaboration.isConnected()) collaboration.publishPatch(canvas.element);
+    const region = pendingDirtyRect;
+    pendingDirtyRect = null;
+    if (collaboration.isConnected()) collaboration.publishPatch(canvas.element, region);
   }, 50);
 }
 function renderSelection(value = selected) {
@@ -177,6 +191,18 @@ function renderSelection(value = selected) {
     [value.x, value.y + value.height / 2], [value.x + value.width, value.y + value.height / 2],
     [value.x, value.y + value.height], [value.x + value.width / 2, value.y + value.height], [value.x + value.width, value.y + value.height]]
     .forEach(([x, y]) => { overlayContext.fillRect(x - 3, y - 3, 6, 6); overlayContext.strokeRect(x - 3, y - 3, 6, 6); });
+  const rotateX = value.x + value.width / 2;
+  const rotateY = value.y - 24;
+  overlayContext.beginPath();
+  overlayContext.moveTo(rotateX, value.y);
+  overlayContext.lineTo(rotateX, rotateY + 6);
+  overlayContext.stroke();
+  overlayContext.beginPath();
+  overlayContext.arc(rotateX, rotateY, 8, 0, Math.PI * 2);
+  overlayContext.stroke();
+  overlayContext.beginPath();
+  overlayContext.arc(rotateX, rotateY, 4, -.7, 3.8);
+  overlayContext.stroke();
   overlayContext.restore();
 }
 function renderGrid() {
@@ -469,11 +495,12 @@ function updateTextEditorSize() {
 function openTextEditor(point) {
   if (textState) finishTextEditor(false);
   before = canvas.snapshot();
-  textState = { point, options: { ...options() }, color: colors.getPrimaryColor() };
+  textState = { point, options: { ...options() }, color: colors.getPrimaryColor(), rotation: 0 };
   const bounds = canvas.element.getBoundingClientRect();
   const frame = canvas.element.parentElement.getBoundingClientRect();
   const scale = bounds.width / canvas.element.width;
   textEditor.hidden = false;
+  textEditor.style.transform = "rotate(0rad)";
   textEditor.style.left = `${(point.x * scale) + (bounds.left - frame.left)}px`;
   textEditor.style.top = `${(point.y * scale) + (bounds.top - frame.top)}px`;
   textEditor.style.width = `${Math.max(180, 260 * scale)}px`;
@@ -489,12 +516,15 @@ function finishTextEditor(apply) {
   const state = textState;
   const value = textInput.value;
   textEditor.hidden = true;
+  textEditor.style.transform = "";
   textState = null;
   if (!apply || !value.trim()) { before = null; return; }
   const scale = canvas.element.getBoundingClientRect().width / canvas.element.width;
   const lineHeight = state.options.fontSize * 1.2;
   const maxWidth = textInput.clientWidth / scale;
   canvas.context.save();
+  canvas.context.translate(state.point.x, state.point.y);
+  canvas.context.rotate(state.rotation || 0);
   canvas.context.fillStyle = state.color;
   canvas.context.font = textFont(state.options);
   const lines = [];
@@ -509,7 +539,7 @@ function finishTextEditor(apply) {
     });
     lines.push(current);
   });
-  lines.forEach((line, index) => canvas.context.fillText(line, state.point.x, state.point.y + state.options.fontSize + index * lineHeight));
+  lines.forEach((line, index) => canvas.context.fillText(line, 0, state.options.fontSize + index * lineHeight));
   canvas.context.restore();
   canvas.notify();
   commit();
@@ -614,7 +644,7 @@ document.querySelectorAll(".tool-button, .ribbon-action[data-tool]").forEach((bu
   button.addEventListener("click", () => setTool(button.dataset.tool));
 });
 $("#brush-size").addEventListener("input", () => { const text = `${$("#brush-size").value} px`; $("#brush-size-value").textContent = text; $("#current-size").textContent = text; });
-const drawingController = setupDrawing({ paintCanvas: canvas, getTool: () => tool, getColor: colors.getPrimaryColor, getSecondaryColor: colors.getSecondaryColor, getSize: () => Number($("#brush-size").value), getOptions: options, onCursorMove: (point) => { $("#cursor-position").textContent = point ? `${Math.round(point.x)}, ${Math.round(point.y)}` : "—"; }, onCursorStyle: (value) => { canvas.element.style.cursor = value; }, onPreview: publishPreview, onBegin: () => { before = canvas.snapshot(); }, onCommit: commit, onPickColor: (data) => colors.setPrimary(`#${[data[0], data[1], data[2]].map((value) => value.toString(16).padStart(2, "0")).join("")}`), onSelection: (value) => { selected = value; renderSelection(); }, onTextStart: openTextEditor, onMagnify: (direction) => setZoom(zoom + direction * 25) });
+const drawingController = setupDrawing({ paintCanvas: canvas, getTool: () => tool, getColor: colors.getPrimaryColor, getSecondaryColor: colors.getSecondaryColor, getSize: () => Number($("#brush-size").value), getOptions: options, onCursorMove: (point) => { $("#cursor-position").textContent = point ? `${Math.round(point.x)}, ${Math.round(point.y)}` : "—"; }, onCursorStyle: (value) => { canvas.element.style.cursor = value; }, onPreview: publishPreview, onBegin: () => { before = canvas.snapshot(); }, onCommit: commit, onPickColor: (data) => colors.setPrimary(`#${[data[0], data[1], data[2]].map((value) => value.toString(16).padStart(2, "0")).join("")}`), onSelection: (value) => { selected = value; renderSelection(); }, onShapeComplete: () => setTool("select"), onTextStart: openTextEditor, onMagnify: (direction) => setZoom(zoom + direction * 25) });
 $("#brush-size").addEventListener("input", () => {
   if (brushCursor.style.display === "none") return;
   const scale = canvas.element.getBoundingClientRect().width / canvas.element.width;
@@ -657,6 +687,7 @@ function beginTextInteraction(event, type) {
 }
 textGrip.addEventListener("pointerdown", (event) => beginTextInteraction(event, "move"));
 textResize.addEventListener("pointerdown", (event) => beginTextInteraction(event, "resize"));
+textRotate.addEventListener("pointerdown", (event) => beginTextInteraction(event, "rotate"));
 textEditor.addEventListener("pointermove", (event) => {
   if (!textInteraction || !textState) return;
   const dx = event.clientX - textInteraction.startX;
@@ -668,9 +699,14 @@ textEditor.addEventListener("pointermove", (event) => {
     const scale = canvas.element.getBoundingClientRect().width / canvas.element.width;
     textState.point.x = textEditor.offsetLeft / scale;
     textState.point.y = textEditor.offsetTop / scale;
-  } else {
+  } else if (textInteraction.type === "resize") {
     textEditor.style.width = `${Math.max(150, textInteraction.width + dx)}px`;
     textEditor.style.height = `${Math.max(92, textInteraction.height + dy)}px`;
+  } else {
+    const centerX = textInteraction.left + textInteraction.width / 2;
+    const centerY = textInteraction.top + textInteraction.height / 2;
+    textState.rotation = Math.atan2(event.clientY - frame.top - centerY, event.clientX - frame.left - centerX) + Math.PI / 2;
+    textEditor.style.transform = `rotate(${textState.rotation}rad)`;
   }
   updateTextEditorSize();
 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = "bit-paint-v10";
+const CACHE_NAME = "bit-paint-v23";
 const APP_FILES = [
   "./",
   "./index.html",

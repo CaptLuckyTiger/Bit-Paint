@@ -21,7 +21,6 @@
 :root[data-theme="dark"] .status-bar strong { color: #f9fafb; }
 :root[data-theme="dark"] .menu-bar button,
 :root[data-theme="dark"] .dropdown-menu { color: #e5e7eb; background: #1f2937; border-color: #4b5563; }
-:root[data-theme="dark"] .share-button { color: #fff; background: #2563eb; }
 :root[data-theme="dark"] .dropdown-menu button:hover { color: #fff; background: #374151; }
 :root[data-theme="dark"] .app-dialog { color: #e5e7eb; background: #1f2937; border-color: #4b5563; }
 :root[data-theme="dark"] .app-dialog input,
@@ -90,17 +89,6 @@ button {
   gap: 3px;
   align-items: center;
 }
-
-.share-button {
-  padding: 6px 12px;
-  color: #fff;
-  border: 0;
-  border-radius: 4px;
-  background: #2563eb;
-  cursor: pointer;
-}
-
-.share-button:hover { background: #1d4ed8; }
 
 .menu-item {
   position: relative;
@@ -360,6 +348,26 @@ kbd {
   border-bottom: 2px solid #2563eb;
   cursor: nwse-resize;
 }
+
+.text-editor-rotate {
+  position: absolute;
+  top: -25px;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  color: #2563eb;
+  border: 1px solid #2563eb;
+  border-radius: 50%;
+  background: #fff;
+  cursor: grab;
+  font-size: 14px;
+  line-height: 16px;
+  text-align: center;
+  transform: translateX(-50%);
+  user-select: none;
+}
+
+.text-editor-rotate:active { cursor: grabbing; }
 
 @media (max-width: 620px) {
   .app-header { flex-wrap: wrap; }

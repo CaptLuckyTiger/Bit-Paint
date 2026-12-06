@@ -38,6 +38,26 @@ test("retransmite alterações parciais sem substituir o estado da sala", () => 
   rooms.clear();
 });
 
+test("suporta vários participantes enviando patches simultaneamente", () => {
+  const clients = Array.from({ length: 12 }, (_, index) => fakeSocket());
+  clients.forEach((client, index) => {
+    handleMessage(client, JSON.stringify({ type: "join", roomId: "load-room", name: `Pessoa ${index}` }));
+  });
+  for (let patchIndex = 0; patchIndex < 100; patchIndex += 1) {
+    const client = clients[patchIndex % clients.length];
+    handleMessage(client, JSON.stringify({
+      type: "patch",
+      patch: { x: patchIndex, y: patchIndex, width: 2, height: 2, image: "data:image/png;base64,patch" }
+    }));
+  }
+  clients.forEach((client, index) => {
+    const ownPatches = Math.floor((99 - index) / clients.length) + 1;
+    assert.equal(client.messages.filter((message) => message.type === "patch").length, 100 - ownPatches);
+  });
+  assert.equal(rooms.get("load-room").patches.length, 100);
+  rooms.clear();
+});
+
 function fakeSocket() {
   return {
     OPEN: 1,

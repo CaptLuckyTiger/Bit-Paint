@@ -162,11 +162,13 @@ function drawShape(context, tool, start, point, options) {
   context.stroke();
 }
 
-export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor, getSize, getOptions, onCursorMove, onPreview, onCommit, onBegin, onPickColor, onSelection, onTextStart, onMagnify, onCursorStyle }) {
-  const canvas = paintCanvas.element; const context = paintCanvas.context; let active = false; let moving = false; let resizeMode = null; let start = null; let lastPoint = null; let backup = null; let selection = null; let movingImage = null; let selectionSource = null; let canvasChanged = false; let selectionDragged = false; let copySelection = false; let shapeDirection = null;
+export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor, getSize, getOptions, onCursorMove, onPreview, onCommit, onBegin, onPickColor, onSelection, onShapeComplete, onTextStart, onMagnify, onCursorStyle }) {
+  const canvas = paintCanvas.element; const context = paintCanvas.context; let active = false; let moving = false; let resizeMode = null; let resizeBounds = null; let start = null; let lastPoint = null; let backup = null; let selection = null; let movingImage = null; let selectionSource = null; let rotationSource = null; let rotationBaseBounds = null; let rotationAngle = 0; let rotationState = null; let canvasChanged = false; let selectionDragged = false; let copySelection = false; let shapeDirection = null;
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-  let activeColor = null;
-  const stroke = () => { context.strokeStyle = activeColor || getColor(); context.lineWidth = getSize(); context.lineCap = getOptions().brushType === "pencil" ? "square" : "round"; context.lineJoin = "round"; };
+  let activeColor = null; let strokeSize = null; let strokeOptions = null;
+  const currentSize = () => strokeSize ?? getSize();
+  const currentOptions = () => strokeOptions || getOptions();
+  const stroke = () => { context.strokeStyle = activeColor || getColor(); context.lineWidth = currentSize(); context.lineCap = currentOptions().brushType === "pencil" ? "square" : "round"; context.lineJoin = "round"; };
   const shapeTools = ["line", "rectangle", "round-rectangle", "ellipse", "triangle", "diamond", "star", "arrow", "speech", "pentagon", "hexagon", "parallelogram", "trapezoid", "right-triangle", "heart", "cloud", "lightning", "cylinder"];
   const shape = (point, event = {}) => {
     let origin = start; let end = point;
@@ -199,7 +201,7 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
     drawShape(context, getTool(), origin, end, { ...getOptions(), shapeFill: getSecondaryColor?.() || getColor() });
   };
   const spray = (point) => {
-    const radius = Math.max(8, getSize() * 2); const dots = Math.max(12, getSize() * 4);
+    const radius = Math.max(8, currentSize() * 2); const dots = Math.min(96, Math.max(12, currentSize() * 4));
     context.fillStyle = activeColor || getColor();
     for (let index = 0; index < dots; index += 1) {
       const angle = Math.random() * Math.PI * 2; const distance = Math.sqrt(Math.random()) * radius;
@@ -207,20 +209,20 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
     }
   };
   const crayon = (point) => {
-    const size = Math.max(2, getSize()); const roughness = Math.max(3, Math.round(size / 2));
+    const size = Math.max(2, currentSize()); const roughness = Math.max(3, Math.round(size / 2));
     context.fillStyle = activeColor || getColor(); context.globalAlpha = .68;
-    for (let index = 0; index < roughness; index += 1) {
+    for (let index = 0; index < Math.min(24, roughness); index += 1) {
       const offsetX = (Math.random() - .5) * size; const offsetY = (Math.random() - .5) * size;
       context.fillRect(point.x + offsetX, point.y + offsetY, Math.max(1, size / 3), Math.max(1, size / 3));
     }
     context.globalAlpha = 1;
   };
   const texturedBrush = (point, type) => {
-    const size = Math.max(2, getSize());
+    const size = Math.max(2, currentSize());
     if (type === "oil") {
       context.globalAlpha = .72;
       context.fillStyle = activeColor || getColor();
-      for (let index = 0; index < Math.max(4, size); index += 1) {
+      for (let index = 0; index < Math.min(24, Math.max(4, size)); index += 1) {
         const offset = (Math.random() - .5) * size * .65;
         context.beginPath();
         context.ellipse(point.x + offset, point.y + (Math.random() - .5) * size * .35, size * (.35 + Math.random() * .35), size * (.18 + Math.random() * .2), Math.random() * Math.PI, 0, Math.PI * 2);
@@ -255,17 +257,25 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
   };
   const stampTrail = (from, to, stamp) => {
     const distance = Math.hypot(to.x - from.x, to.y - from.y);
-    const spacing = Math.max(1, getSize() * .35);
+    const spacing = Math.max(1, currentSize() * .35);
     const steps = Math.max(1, Math.ceil(distance / spacing));
     for (let index = 1; index <= steps; index += 1) {
       const progress = index / steps;
       stamp({ x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress });
     }
   };
+  const dirtyRect = (from, to, padding) => ({
+    x: Math.min(from.x, to.x) - padding,
+    y: Math.min(from.y, to.y) - padding,
+    width: Math.abs(to.x - from.x) + padding * 2,
+    height: Math.abs(to.y - from.y) + padding * 2
+  });
   const selectionHandle = (point) => {
     if (!selection || selection.width < 1 || selection.height < 1) return null;
     const scale = canvas.getBoundingClientRect().width / canvas.width;
     const edge = Math.max(10, getSize() * 2, 10 / Math.max(scale, .1));
+    if (Math.abs(point.x - (selection.x + selection.width / 2)) <= edge
+      && Math.abs(point.y - (selection.y - 24 / Math.max(scale, .1))) <= edge) return "rotate";
     const left = Math.abs(point.x - selection.x) <= edge;
     const right = Math.abs(point.x - (selection.x + selection.width)) <= edge;
     const top = Math.abs(point.y - selection.y) <= edge;
@@ -282,7 +292,7 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
     return null;
   };
   const resizedSelection = (point) => {
-    const original = selection;
+    const original = resizeBounds || selection;
     let left = original.x; let top = original.y;
     let right = original.x + original.width; let bottom = original.y + original.height;
     if (resizeMode.includes("w")) left = point.x;
@@ -294,6 +304,23 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
     const maxX = Math.min(canvas.width, Math.max(left, right));
     const maxY = Math.min(canvas.height, Math.max(top, bottom));
     return { x, y, width: Math.max(1, Math.round(maxX - x)), height: Math.max(1, Math.round(maxY - y)) };
+  };
+  const renderResizedSelection = (point) => {
+    const next = resizedSelection(point);
+    paintCanvas.restore(backup);
+    const temporary = document.createElement("canvas");
+    temporary.width = movingImage.width; temporary.height = movingImage.height;
+    const temporaryContext = temporary.getContext("2d");
+    temporaryContext.imageSmoothingEnabled = false;
+    temporaryContext.putImageData(movingImage, 0, 0);
+    const original = resizeBounds;
+    context.fillStyle = getSecondaryColor?.() || "#ffffff";
+    context.fillRect(original.x, original.y, original.width, original.height);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(temporary, next.x, next.y, next.width, next.height);
+    selection = next;
+    onSelection(next);
   };
   const squareSelectionPoint = (point, event) => {
     if (!event.shiftKey) return point;
@@ -311,7 +338,7 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
       return;
     }
     if (getTool() === "text") { onTextStart(point); return; }
-    active = true; start = point; lastPoint = point; activeColor = event.button === 2 ? getSecondaryColor?.() || getColor() : getColor(); canvasChanged = getTool() !== "select";
+    active = true; start = point; lastPoint = point; activeColor = event.button === 2 ? getSecondaryColor?.() || getColor() : getColor(); strokeSize = getSize(); strokeOptions = { ...getOptions() }; canvasChanged = getTool() !== "select";
     selectionDragged = false; copySelection = event.ctrlKey; shapeDirection = null;
     if (getTool() === "select") {
       if (selection) {
@@ -319,14 +346,42 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
         const inside = point.x >= selection.x && point.x <= selection.x + selection.width && point.y >= selection.y && point.y <= selection.y + selection.height;
         if (resizeMode || inside) {
           onBegin(); backup = paintCanvas.snapshot();
-          if (resizeMode) {
-            if (!selectionSource) selectionSource = context.getImageData(selection.x, selection.y, selection.width, selection.height);
+          if (resizeMode === "rotate") {
+            moving = false;
+            if (!rotationSource) {
+              rotationSource = context.getImageData(selection.x, selection.y, selection.width, selection.height);
+              rotationBaseBounds = { ...selection };
+              rotationAngle = 0;
+            }
+            movingImage = rotationSource;
+            const bounds = { ...rotationBaseBounds };
+            const clearBounds = { ...selection };
+            const centerX = bounds.x + bounds.width / 2;
+            const centerY = bounds.y + bounds.height / 2;
+            rotationState = {
+              bounds,
+              clearBounds,
+              centerX,
+              centerY,
+              startPointerAngle: Math.atan2(
+              start.y - (selection.y + selection.height / 2),
+              start.x - (selection.x + selection.width / 2)
+              ),
+              image: rotationSource,
+              baseAngle: rotationAngle
+            };
+          } else if (resizeMode) {
+            resizeBounds = { ...selection };
+            rotationSource = null;
+            rotationBaseBounds = null;
+            rotationAngle = 0;
+            selectionSource = context.getImageData(selection.x, selection.y, selection.width, selection.height);
             movingImage = selectionSource;
           } else {
             moving = true; movingImage = context.getImageData(selection.x, selection.y, selection.width, selection.height);
           }
         } else {
-          selection = null; selectionSource = null; onSelection(null);
+          selection = null; selectionSource = null; resizeBounds = null; rotationSource = null; rotationBaseBounds = null; rotationAngle = 0; onSelection(null);
         }
       }
     } else {
@@ -334,10 +389,10 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
     }
     if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId); stroke();
     if (getTool() === "pencil" || getTool() === "brush" || getTool() === "eraser") {
-      if (getTool() === "eraser") { context.strokeStyle = "#ffffff"; context.lineWidth = getSize(); context.lineCap = "round"; context.lineJoin = "round"; }
-      if (getTool() !== "eraser" && getOptions().brushType === "spray") spray(point);
-      else if (getTool() !== "eraser" && getOptions().brushType === "crayon") crayon(point);
-      else if (getTool() !== "eraser" && ["oil", "watercolor", "natural", "calligraphy"].includes(getOptions().brushType)) texturedBrush(point, getOptions().brushType);
+      if (getTool() === "eraser") { context.strokeStyle = "#ffffff"; context.lineWidth = currentSize(); context.lineCap = "round"; context.lineJoin = "round"; }
+      if (getTool() !== "eraser" && currentOptions().brushType === "spray") spray(point);
+      else if (getTool() !== "eraser" && currentOptions().brushType === "crayon") crayon(point);
+      else if (getTool() !== "eraser" && ["oil", "watercolor", "natural", "calligraphy"].includes(currentOptions().brushType)) texturedBrush(point, currentOptions().brushType);
       else { context.beginPath(); context.moveTo(point.x, point.y); context.lineTo(point.x + .01, point.y + .01); context.stroke(); }
       context.globalAlpha = 1;
     }
@@ -351,9 +406,39 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
       }
       return;
     }
-    if (shapeTools.includes(getTool())) { paintCanvas.restore(backup); stroke(); shape(point, event); onPreview?.(); return; }
+    if (shapeTools.includes(getTool())) { paintCanvas.restore(backup); stroke(); shape(point, event); onPreview?.(dirtyRect(start, point, getSize() / 2)); return; }
     if (getTool() === "select") {
-      if (moving && movingImage) {
+      if (resizeMode === "rotate" && rotationState) {
+        selectionDragged = true; canvasChanged = true;
+        paintCanvas.restore(backup);
+        const { bounds, clearBounds, centerX, centerY, startPointerAngle, image, baseAngle } = rotationState;
+        context.fillStyle = getSecondaryColor?.() || "#ffffff";
+        context.fillRect(clearBounds.x, clearBounds.y, clearBounds.width, clearBounds.height);
+        const pointerAngle = Math.atan2(point.y - centerY, point.x - centerX);
+        const angle = baseAngle + pointerAngle - startPointerAngle;
+        const width = Math.max(1, Math.min(canvas.width, Math.ceil(Math.abs(bounds.width * Math.cos(angle)) + Math.abs(bounds.height * Math.sin(angle)))));
+        const height = Math.max(1, Math.min(canvas.height, Math.ceil(Math.abs(bounds.width * Math.sin(angle)) + Math.abs(bounds.height * Math.cos(angle)))));
+        const temporary = document.createElement("canvas");
+        temporary.width = width; temporary.height = height;
+        const temporaryContext = temporary.getContext("2d");
+        temporaryContext.translate(width / 2, height / 2);
+        temporaryContext.rotate(angle);
+        const source = document.createElement("canvas");
+        source.width = image.width; source.height = image.height;
+        source.getContext("2d").putImageData(image, 0, 0);
+        temporaryContext.drawImage(source, -bounds.width / 2, -bounds.height / 2);
+        const next = {
+          x: Math.max(0, Math.min(canvas.width - width, Math.round(centerX - width / 2))),
+          y: Math.max(0, Math.min(canvas.height - height, Math.round(centerY - height / 2))),
+          width,
+          height
+        };
+        context.save();
+        context.drawImage(temporary, next.x, next.y);
+        context.restore();
+        selection = next;
+        onSelection(selection);
+      } else if (moving && movingImage) {
         if (point.x === start.x && point.y === start.y) return;
         selectionDragged = true; canvasChanged = true;
         paintCanvas.restore(backup);
@@ -364,48 +449,55 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
           context.fillRect(selection.x, selection.y, selection.width, selection.height);
         }
         context.putImageData(movingImage, x, y);
-      } else if (resizeMode && movingImage) {
+      } else if (resizeMode && resizeMode !== "rotate" && movingImage) {
         if (point.x === start.x && point.y === start.y) return;
         selectionDragged = true; canvasChanged = true;
-        paintCanvas.restore(backup);
-        const next = resizedSelection(point);
-        const temporary = document.createElement("canvas");
-        temporary.width = movingImage.width; temporary.height = movingImage.height;
-        const temporaryContext = temporary.getContext("2d");
-        temporaryContext.imageSmoothingEnabled = false;
-        temporaryContext.putImageData(movingImage, 0, 0);
-        context.fillStyle = getSecondaryColor?.() || "#ffffff"; context.fillRect(selection.x, selection.y, selection.width, selection.height);
-        context.imageSmoothingEnabled = true;
-        context.imageSmoothingQuality = "high";
-        context.drawImage(temporary, next.x, next.y, next.width, next.height);
+        renderResizedSelection(point);
       } else {
         const selectionPoint = squareSelectionPoint(point, event);
         selection = { x: Math.min(start.x, selectionPoint.x), y: Math.min(start.y, selectionPoint.y), width: Math.abs(start.x - selectionPoint.x), height: Math.abs(start.y - selectionPoint.y) };
+        resizeBounds = null;
+        rotationSource = null;
+        rotationBaseBounds = null;
+        rotationAngle = 0;
         onSelection(selection);
       }
-      if (moving || resizeMode) onPreview?.();
+      if (moving || resizeMode) onPreview?.(selection ? { ...selection } : null);
       return;
     }
-    if (getTool() === "eraser") { context.strokeStyle = "#ffffff"; context.lineWidth = getSize(); context.lineCap = "round"; context.lineJoin = "round"; }
+    if (getTool() === "eraser") { context.strokeStyle = "#ffffff"; context.lineWidth = currentSize(); context.lineCap = "round"; context.lineJoin = "round"; }
     else stroke();
-    if (getTool() !== "eraser" && getOptions().brushType === "spray") stampTrail(lastPoint, point, spray);
-    else if (getOptions().brushType === "crayon" && getTool() !== "eraser") stampTrail(lastPoint, point, crayon);
-    else if (["oil", "watercolor", "natural", "calligraphy"].includes(getOptions().brushType) && getTool() !== "eraser") {
-      stampTrail(lastPoint, point, (stampPoint) => texturedBrush(stampPoint, getOptions().brushType));
+    if (getTool() !== "eraser" && currentOptions().brushType === "spray") stampTrail(lastPoint, point, spray);
+    else if (currentOptions().brushType === "crayon" && getTool() !== "eraser") stampTrail(lastPoint, point, crayon);
+    else if (["oil", "watercolor", "natural", "calligraphy"].includes(currentOptions().brushType) && getTool() !== "eraser") {
+      stampTrail(lastPoint, point, (stampPoint) => texturedBrush(stampPoint, currentOptions().brushType));
     }
     else {
-      context.globalAlpha = getOptions().brushType === "marker" && getTool() !== "eraser" ? .35 : 1;
+      context.globalAlpha = currentOptions().brushType === "marker" && getTool() !== "eraser" ? .35 : 1;
       context.beginPath(); context.moveTo(lastPoint.x, lastPoint.y); context.lineTo(point.x, point.y); context.stroke(); context.globalAlpha = 1;
     }
     lastPoint = point;
-    onPreview?.();
+    onPreview?.(dirtyRect(lastPoint, point, currentSize() * 2));
   });
   const stop = (event) => {
     if (!active) return; const rawPoint = paintCanvas.getPoint(event); const point = { x: Math.max(0, Math.min(canvas.width, rawPoint.x)), y: Math.max(0, Math.min(canvas.height, rawPoint.y)) }; active = false; lastPoint = null; if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    let shapeSelection = null;
     if (shapeTools.includes(getTool()) && backup) {
       paintCanvas.restore(backup);
       stroke();
       shape(point, event);
+      const padding = Math.max(1, currentSize() / 2);
+      const left = Math.max(0, Math.floor(Math.min(start.x, point.x) - padding));
+      const top = Math.max(0, Math.floor(Math.min(start.y, point.y) - padding));
+      const right = Math.min(canvas.width, Math.ceil(Math.max(start.x, point.x) + padding));
+      const bottom = Math.min(canvas.height, Math.ceil(Math.max(start.y, point.y) + padding));
+      shapeSelection = { x: left, y: top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+      selection = shapeSelection;
+      selectionSource = context.getImageData(selection.x, selection.y, selection.width, selection.height);
+      rotationSource = null;
+      rotationBaseBounds = null;
+      rotationAngle = 0;
+      onSelection(selection);
     }
     if (getTool() === "select") {
       if (moving && movingImage) {
@@ -414,8 +506,11 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
           y: Math.max(0, Math.min(canvas.height - selection.height, Math.round(selection.y + point.y - start.y))),
           width: selection.width, height: selection.height
         };
-      } else if (resizeMode && movingImage) {
-        selection = resizedSelection(point);
+      } else if (resizeMode && resizeMode !== "rotate" && movingImage) {
+        if (selectionDragged) renderResizedSelection(point);
+      } else if (resizeMode === "rotate" && rotationState) {
+        selectionSource = context.getImageData(selection.x, selection.y, selection.width, selection.height);
+        rotationAngle = rotationState.baseAngle + Math.atan2(point.y - rotationState.centerY, point.x - rotationState.centerX) - rotationState.startPointerAngle;
       } else {
         const selectionPoint = squareSelectionPoint(point, event);
         selection = { x: Math.min(start.x, selectionPoint.x), y: Math.min(start.y, selectionPoint.y), width: Math.abs(start.x - selectionPoint.x), height: Math.abs(start.y - selectionPoint.y) };
@@ -423,7 +518,7 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
           ? context.getImageData(selection.x, selection.y, selection.width, selection.height)
           : null;
       }
-      if (moving || resizeMode) {
+      if (moving || (resizeMode && resizeMode !== "rotate")) {
         selectionSource = selection.width > 0 && selection.height > 0
           ? context.getImageData(selection.x, selection.y, selection.width, selection.height)
           : null;
@@ -431,11 +526,12 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
       if (!selectionDragged && !moving && !resizeMode) {
         selection = selection.width > 0 && selection.height > 0 ? selection : null;
       }
-      onSelection(selection); moving = false; resizeMode = null; movingImage = null; selectionDragged = false; copySelection = false; onCursorStyle("crosshair");
+      onSelection(selection); moving = false; resizeMode = null; resizeBounds = null; movingImage = null; rotationState = null; selectionDragged = false; copySelection = false; onCursorStyle("crosshair");
     }
     context.closePath();
     if (canvasChanged) { paintCanvas.notify(); onCommit(); }
-    backup = null; shapeDirection = null;
+    if (shapeSelection) onShapeComplete?.(shapeSelection);
+    backup = null; rotationState = null; shapeDirection = null; strokeSize = null; strokeOptions = null;
   };
   canvas.addEventListener("pointerup", stop); canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("pointerleave", () => { if (!active) { onCursorMove(null); onCursorStyle("crosshair"); } });
@@ -443,9 +539,14 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
     setSelection(value) {
       selection = value ? { ...value } : null;
       selectionSource = null;
+      resizeBounds = null;
+      rotationSource = null;
+      rotationBaseBounds = null;
+      rotationAngle = 0;
       moving = false;
       resizeMode = null;
       movingImage = null;
+      rotationState = null;
     },
     cancelSelection() {
       if (active && backup) paintCanvas.restore(backup);
@@ -456,7 +557,12 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
       backup = null;
       selection = null;
       selectionSource = null;
+      resizeBounds = null;
       movingImage = null;
+      rotationSource = null;
+      rotationBaseBounds = null;
+      rotationAngle = 0;
+      rotationState = null;
       canvasChanged = false;
       onSelection(null);
       onCursorStyle("crosshair");
