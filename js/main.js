@@ -3,6 +3,7 @@ import { setupColors } from "./colors.js";
 import { setupDrawing } from "./drawing.js";
 import { History } from "./history.js";
 import { setupFileManager } from "./file-manager.js";
+import { Collaboration, encodeCanvas } from "./collaboration.js";
 
 const $ = (selector) => document.querySelector(selector);
 const canvas = new PaintCanvas($("#paint-canvas"));
@@ -15,6 +16,7 @@ const textEditor = $("#text-editor");
 const textInput = textEditor.querySelector("textarea");
 const textGrip = textEditor.querySelector(".text-editor-grip");
 const textResize = textEditor.querySelector(".text-editor-resize");
+const textActions = textEditor.querySelector(".text-editor-actions");
 const saveDialog = $("#save-dialog");
 const saveForm = $("#save-form");
 const saveName = $("#save-name");
@@ -40,6 +42,14 @@ const canvasResizeHandles = [
   $("#canvas-resize-left")
 ];
 const history = new History(canvas);
+let previewTimer = null;
+const collaboration = new Collaboration({
+  onState: applyRemoteState,
+  onPatch: applyRemotePatch,
+  onPresence: updateParticipants,
+  onStatus: updateCollaborationStatus,
+  onReady: (isNewRoom) => { if (isNewRoom) collaboration.publishPatch(canvas.element); }
+});
 const colors = setupColors({ picker: $("#primary-color"), palette: $("#palette"), primaryPreview: $("#primary-color-preview"), secondaryPreview: $("#secondary-color-preview") });
 let tool = "pencil"; let zoom = 100; let selected = null; let clipboard = null; let pendingPaste = false;
 let isDirty = false;
@@ -106,6 +116,47 @@ let saveDialogResolve = null;
 let appDialogResolve = null;
 const toolNames = { pencil: "Lápis", brush: "Pincel", eraser: "Borracha", line: "Linha", rectangle: "Retângulo", "round-rectangle": "Retângulo arredondado", ellipse: "Elipse", triangle: "Triângulo", diamond: "Losango", star: "Estrela", arrow: "Seta", speech: "Balão", pentagon: "Pentágono", hexagon: "Hexágono", parallelogram: "Paralelogramo", trapezoid: "Trapézio", "right-triangle": "Triângulo retângulo", heart: "Coração", cloud: "Nuvem", lightning: "Relâmpago", cylinder: "Cilindro", fill: "Preencher", picker: "Conta-gotas", text: "Texto", select: "Selecionar", magnifier: "Lupa" };
 function updateCanvasStatus() { $("#canvas-size").textContent = `${canvas.element.width} × ${canvas.element.height}`; }
+function updateCollaborationStatus(status) {
+  $("#collaboration-status").textContent = `Colaboração: ${status}`;
+}
+function updateParticipants(participants) {
+  $("#collaboration-participants").textContent = participants.length ? `Pessoas: ${participants.map(({ name }) => name).join(", ")}` : "";
+}
+function applyRemoteState(state) {
+  return new Promise((resolve) => {
+    if (!state || !Number.isInteger(state.width) || !Number.isInteger(state.height) || typeof state.image !== "string") { resolve(); return; }
+    const image = new Image();
+    image.onload = () => {
+    canvas.resize(state.width, state.height, false, 0, 0, null);
+    canvas.context.drawImage(image, 0, 0);
+    canvas.notify();
+    selected = null;
+    drawingController?.setSelection(null);
+      refreshView();
+      collaboration.noteRemoteApplied(canvas.element);
+      resolve();
+    };
+    image.onerror = () => { updateCollaborationStatus("erro ao carregar desenho"); resolve(); };
+    image.src = state.image;
+  });
+}
+function applyRemotePatch(patch) {
+  if (!patch || !Number.isInteger(patch.x) || !Number.isInteger(patch.y)) return;
+  const image = new Image();
+  image.onload = () => {
+    canvas.context.drawImage(image, patch.x, patch.y);
+    canvas.notify();
+    collaboration.noteRemoteApplied(canvas.element);
+  };
+  image.src = patch.image;
+}
+function publishPreview() {
+  if (!collaboration.isConnected() || previewTimer) return;
+  previewTimer = setTimeout(() => {
+    previewTimer = null;
+    if (collaboration.isConnected()) collaboration.publishPatch(canvas.element);
+  }, 50);
+}
 function renderSelection(value = selected) {
   if (overlay.width !== canvas.element.width) overlay.width = canvas.element.width;
   if (overlay.height !== canvas.element.height) overlay.height = canvas.element.height;
@@ -151,7 +202,35 @@ function setTool(value) { tool = value; document.documentElement.dataset.activeT
 setTool(tool);
 function options() { return { filled: $("#shape-fill").checked, brushType: $("#brush-type").value, fillTolerance: Number($("#fill-tolerance")?.value || 18), fontFamily: $("#font-family").value, fontSize: Math.max(8, Number($("#font-size").value) || 16), bold: $("#font-bold").checked, italic: $("#font-italic").checked }; }
 function recordHistory(state) { history.commit(state); isDirty = true; }
-function commit() { recordHistory(before); before = null; pendingPaste = false; }
+function createRoomId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12);
+  return Math.random().toString(36).slice(2, 14);
+}
+async function shareRoom() {
+  const result = await showAppDialog({
+    title: "Compartilhar desenho",
+    message: "Escolha um nome para aparecer para as outras pessoas.",
+    fields: [{ name: "name", label: "Seu nome", type: "text", value: localStorage.getItem("bit-paint-user-name") || "Artista" }],
+    confirmLabel: "Criar link"
+  });
+  if (!result.confirmed) return;
+  const name = String(result.values.name || "").trim().slice(0, 40);
+  if (!name) { await showAppMessage("Informe um nome para entrar na sala."); return; }
+  const roomId = location.hash.startsWith("#/room/") ? location.hash.slice(7) : createRoomId();
+  localStorage.setItem("bit-paint-user-name", name);
+  window.history.replaceState(null, "", `#/room/${roomId}`);
+  collaboration.connect(roomId, name);
+  const link = location.href;
+  try { await navigator.clipboard.writeText(link); } catch { /* The link remains visible in the dialog below. */ }
+  await showAppMessage(`Link de compartilhamento:\n${link}`);
+}
+function commit() {
+  if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+  recordHistory(before);
+  before = null;
+  pendingPaste = false;
+  if (collaboration.isConnected()) collaboration.publishPatch(canvas.element);
+}
 function chooseSaveDetails() {
   saveName.value = localStorage.getItem("bit-paint-save-name") || "bit-paint";
   saveFormat.value = localStorage.getItem("bit-paint-save-format") || "image/png";
@@ -378,8 +457,14 @@ async function readSystemClipboardImage() {
 }
 function textFont(value) { return `${value.italic ? "italic " : ""}${value.bold ? "bold " : ""}${value.fontSize}px ${value.fontFamily}`; }
 function updateTextEditorSize() {
+  const chromeHeight = textGrip.offsetHeight + textActions.offsetHeight + 12;
+  if (textInteraction?.type === "resize") {
+    textInput.style.height = `${Math.max(46, textEditor.clientHeight - chromeHeight)}px`;
+    return;
+  }
   textInput.style.height = "auto";
   textInput.style.height = `${Math.max(46, textInput.scrollHeight)}px`;
+  textEditor.style.height = `${textInput.offsetHeight + chromeHeight}px`;
 }
 function openTextEditor(point) {
   if (textState) finishTextEditor(false);
@@ -529,7 +614,7 @@ document.querySelectorAll(".tool-button, .ribbon-action[data-tool]").forEach((bu
   button.addEventListener("click", () => setTool(button.dataset.tool));
 });
 $("#brush-size").addEventListener("input", () => { const text = `${$("#brush-size").value} px`; $("#brush-size-value").textContent = text; $("#current-size").textContent = text; });
-const drawingController = setupDrawing({ paintCanvas: canvas, getTool: () => tool, getColor: colors.getPrimaryColor, getSecondaryColor: colors.getSecondaryColor, getSize: () => Number($("#brush-size").value), getOptions: options, onCursorMove: (point) => { $("#cursor-position").textContent = point ? `${Math.round(point.x)}, ${Math.round(point.y)}` : "—"; }, onCursorStyle: (value) => { canvas.element.style.cursor = value; }, onBegin: () => { before = canvas.snapshot(); }, onCommit: commit, onPickColor: (data) => colors.setPrimary(`#${[data[0], data[1], data[2]].map((value) => value.toString(16).padStart(2, "0")).join("")}`), onSelection: (value) => { selected = value; renderSelection(); }, onTextStart: openTextEditor, onMagnify: (direction) => setZoom(zoom + direction * 25) });
+const drawingController = setupDrawing({ paintCanvas: canvas, getTool: () => tool, getColor: colors.getPrimaryColor, getSecondaryColor: colors.getSecondaryColor, getSize: () => Number($("#brush-size").value), getOptions: options, onCursorMove: (point) => { $("#cursor-position").textContent = point ? `${Math.round(point.x)}, ${Math.round(point.y)}` : "—"; }, onCursorStyle: (value) => { canvas.element.style.cursor = value; }, onPreview: publishPreview, onBegin: () => { before = canvas.snapshot(); }, onCommit: commit, onPickColor: (data) => colors.setPrimary(`#${[data[0], data[1], data[2]].map((value) => value.toString(16).padStart(2, "0")).join("")}`), onSelection: (value) => { selected = value; renderSelection(); }, onTextStart: openTextEditor, onMagnify: (direction) => setZoom(zoom + direction * 25) });
 $("#brush-size").addEventListener("input", () => {
   if (brushCursor.style.display === "none") return;
   const scale = canvas.element.getBoundingClientRect().width / canvas.element.width;
@@ -593,6 +678,7 @@ textEditor.addEventListener("pointerup", () => { textInteraction = null; });
 textEditor.addEventListener("pointercancel", () => { textInteraction = null; });
 const files = setupFileManager({ paintCanvas: canvas, input: $("#file-input"), onBeforeLoad: () => { before = history.captureState(); }, onLoaded: () => { recordHistory(before); before = null; selected = null; drawingController.setSelection(null); refreshView(); }, onError: showAppMessage, getCanvasName: () => "bit-paint" });
 async function action(name) {
+  if (name === "share") { await shareRoom(); return; }
   if (name === "new") {
     if (isDirty) {
       const discard = await showAppDialog({ title: "Alteracoes nao salvas", message: "Criar uma nova imagem? A imagem atual continuara disponivel em Desfazer.", confirmLabel: "Continuar" });
@@ -871,6 +957,13 @@ document.addEventListener("keydown", (event) => {
 });
 document.addEventListener("keyup", (event) => { if (event.code === "Space") spacePressed = false; });
 $("#brush-size").dispatchEvent(new Event("input")); updateCanvasStatus();
+if (location.hash.startsWith("#/room/")) {
+  const roomId = location.hash.slice(7);
+  if (/^[a-z0-9-]{6,64}$/i.test(roomId)) {
+    const name = localStorage.getItem("bit-paint-user-name") || "Artista";
+    collaboration.connect(roomId, name);
+  }
+}
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(() => {}));
 }

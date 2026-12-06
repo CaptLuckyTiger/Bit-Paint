@@ -1,4 +1,4 @@
-const CACHE_NAME = "bit-paint-v4";
+const CACHE_NAME = "bit-paint-v10";
 const APP_FILES = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const APP_FILES = [
   "./css/toolbar.css",
   "./css/canvas.css",
   "./js/main.js",
+  "./js/collaboration.js",
   "./js/canvas.js",
   "./js/colors.js",
   "./js/drawing.js",

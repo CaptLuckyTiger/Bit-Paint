@@ -1,21 +1,42 @@
 # Bit Paint
 
-Editor de imagens raster executado inteiramente no navegador, inspirado no
-Microsoft Paint. O projeto usa HTML, CSS, JavaScript modular (ES6+) e a API
-Canvas 2D, sem frameworks, backend ou dependências externas.
+Editor de imagens raster executado no navegador, inspirado no Microsoft Paint.
+O projeto usa HTML, CSS, JavaScript modular (ES6+) e a API Canvas 2D.
 
 ## Como executar
 
-Como a aplicação usa módulos ES, execute-a por meio de um servidor HTTP local.
-No PowerShell, a partir da pasta do projeto, por exemplo:
+Como a aplicação usa módulos ES e colaboração em tempo real, execute o servidor
+Node.js integrado. No PowerShell, a partir da pasta do projeto:
 
 ```powershell
 npm start
 ```
 
+Se `npm` não for reconhecido, feche e abra o terminal/VS Code para recarregar o
+`PATH`. No PowerShell, como alternativa, execute:
+
+```powershell
+& "C:\Program Files\nodejs\npm.cmd" start
+```
+
+No Prompt de Comando (`cmd`), não use `&`; execute:
+
+```bat
+"C:\Program Files\nodejs\npm.cmd" start
+```
+
 Depois, abra <http://localhost:8000>.
-O servidor fica acessível apenas neste computador. Como alternativa, execute
-`python -m http.server 8000 --bind 127.0.0.1` diretamente.
+O servidor escuta conexões da rede local por padrão. Para uso na internet,
+publique-o atrás de HTTPS/WSS e de um proxy reverso.
+
+Se abrir a interface pelo Live Server do VS Code (`localhost:5500`), mantenha
+também `npm start` executando em outra janela. O Bit Paint detecta o Live
+Server e conecta a colaboração automaticamente ao servidor na porta 8000.
+
+Para validar a colaboração, clique em **Compartilhar**, informe seu nome e
+envie o link gerado para outra pessoa ou abra-o em outra janela. As salas são
+mantidas em memória e desaparecem quando todos saem ou quando o processo é
+reiniciado.
 
 ## Recursos
 
@@ -50,6 +71,10 @@ O servidor fica acessível apenas neste computador. Como alternativa, execute
 - Imagens transparentes, novo desenho com tamanho e fundo escolhidos e
   exportação JPEG/WebP com qualidade ajustável.
 - Instalação como PWA e uso offline depois do primeiro carregamento online.
+- Salas colaborativas por link, com participantes online e espelhamento do
+  desenho em tempo quase real por WebSocket; qualquer participante pode editar.
+- Alterações simultâneas são transmitidas como patches da região modificada,
+  evitando que um canvas completo sobrescreva o traço de outra pessoa.
 
 ## Instalar e usar offline
 
@@ -86,12 +111,25 @@ css/
   toolbar.css
 js/
   canvas.js
+  collaboration.js
   colors.js
   drawing.js
   file-manager.js
   history.js
   main.js
+server/
+  index.js
+  index.test.js
 ```
+
+## Testes
+
+```powershell
+npm test
+```
+
+O teste verifica a entrada de dois participantes na mesma sala e a
+sincronização do estado do desenho.
 
 ## Licença
 

@@ -162,7 +162,7 @@ function drawShape(context, tool, start, point, options) {
   context.stroke();
 }
 
-export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor, getSize, getOptions, onCursorMove, onCommit, onBegin, onPickColor, onSelection, onTextStart, onMagnify, onCursorStyle }) {
+export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor, getSize, getOptions, onCursorMove, onPreview, onCommit, onBegin, onPickColor, onSelection, onTextStart, onMagnify, onCursorStyle }) {
   const canvas = paintCanvas.element; const context = paintCanvas.context; let active = false; let moving = false; let resizeMode = null; let start = null; let lastPoint = null; let backup = null; let selection = null; let movingImage = null; let selectionSource = null; let canvasChanged = false; let selectionDragged = false; let copySelection = false; let shapeDirection = null;
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   let activeColor = null;
@@ -351,7 +351,7 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
       }
       return;
     }
-    if (shapeTools.includes(getTool())) { paintCanvas.restore(backup); stroke(); shape(point, event); return; }
+    if (shapeTools.includes(getTool())) { paintCanvas.restore(backup); stroke(); shape(point, event); onPreview?.(); return; }
     if (getTool() === "select") {
       if (moving && movingImage) {
         if (point.x === start.x && point.y === start.y) return;
@@ -383,6 +383,7 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
         selection = { x: Math.min(start.x, selectionPoint.x), y: Math.min(start.y, selectionPoint.y), width: Math.abs(start.x - selectionPoint.x), height: Math.abs(start.y - selectionPoint.y) };
         onSelection(selection);
       }
+      if (moving || resizeMode) onPreview?.();
       return;
     }
     if (getTool() === "eraser") { context.strokeStyle = "#ffffff"; context.lineWidth = getSize(); context.lineCap = "round"; context.lineJoin = "round"; }
@@ -397,6 +398,7 @@ export function setupDrawing({ paintCanvas, getTool, getColor, getSecondaryColor
       context.beginPath(); context.moveTo(lastPoint.x, lastPoint.y); context.lineTo(point.x, point.y); context.stroke(); context.globalAlpha = 1;
     }
     lastPoint = point;
+    onPreview?.();
   });
   const stop = (event) => {
     if (!active) return; const rawPoint = paintCanvas.getPoint(event); const point = { x: Math.max(0, Math.min(canvas.width, rawPoint.x)), y: Math.max(0, Math.min(canvas.height, rawPoint.y)) }; active = false; lastPoint = null; if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);

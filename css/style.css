@@ -21,6 +21,7 @@
 :root[data-theme="dark"] .status-bar strong { color: #f9fafb; }
 :root[data-theme="dark"] .menu-bar button,
 :root[data-theme="dark"] .dropdown-menu { color: #e5e7eb; background: #1f2937; border-color: #4b5563; }
+:root[data-theme="dark"] .share-button { color: #fff; background: #2563eb; }
 :root[data-theme="dark"] .dropdown-menu button:hover { color: #fff; background: #374151; }
 :root[data-theme="dark"] .app-dialog { color: #e5e7eb; background: #1f2937; border-color: #4b5563; }
 :root[data-theme="dark"] .app-dialog input,
@@ -87,7 +88,19 @@ button {
 .menu-bar {
   display: flex;
   gap: 3px;
+  align-items: center;
 }
+
+.share-button {
+  padding: 6px 12px;
+  color: #fff;
+  border: 0;
+  border-radius: 4px;
+  background: #2563eb;
+  cursor: pointer;
+}
+
+.share-button:hover { background: #1d4ed8; }
 
 .menu-item {
   position: relative;
@@ -267,6 +280,7 @@ kbd {
 .text-editor {
   position: absolute;
   z-index: 4;
+  box-sizing: border-box;
   width: 260px;
   min-width: 150px;
   min-height: 92px;
@@ -282,7 +296,7 @@ kbd {
   min-height: 46px;
   padding: 3px;
   display: block;
-  resize: both;
+  resize: none;
   overflow: hidden;
   border: 1px dashed #64748b;
   outline: 0;

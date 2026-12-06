@@ -70,6 +70,7 @@
           <button type="button" data-action="contrast">Contraste</button>
         </div>
       </div>
+      <button type="button" class="share-button" data-action="share">Compartilhar</button>
     </nav>
   </header>
 
@@ -181,6 +182,8 @@
     <span>Imagem: <strong id="canvas-size">1000 × 700</strong></span><span>Ferramenta: <strong id="current-tool">Lápis</strong></span>
     <span>Tamanho: <strong id="current-size">4 px</strong></span><span>Zoom: <strong id="zoom-value">100%</strong></span>
     <span class="status-coordinates">Cursor: <strong id="cursor-position">—</strong></span>
+    <span id="collaboration-status" class="collaboration-status">Colaboração: offline</span>
+    <span id="collaboration-participants"></span>
   </footer>
 
   <dialog id="save-dialog" class="app-dialog">
